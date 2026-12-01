@@ -98,12 +98,8 @@ jobs:
         if: failure() && runner.os == 'macOS'
         shell: bash
         run: |
+          log show --last 2m --style compact --predicate 'eventMessage CONTAINS "julia" OR eventMessage CONTAINS "jlamrex" OR eventMessage CONTAINS "SIGKILL" OR eventMessage CONTAINS "Code Signature" OR eventMessage CONTAINS "AMFI"' 2>/dev/null | tail -n 60 || true
           ls -lt ~/Library/Logs/DiagnosticReports/ /Library/Logs/DiagnosticReports/ 2>/dev/null | head -n 20 || true
-          LATEST=$(ls -t ~/Library/Logs/DiagnosticReports/*.ips /Library/Logs/DiagnosticReports/*.ips 2>/dev/null | head -n 1 || true)
-          if [[ -n "${LATEST}" ]]; then
-            echo "=== ${LATEST} ==="
-            head -n 120 "${LATEST}"
-          fi
 
   build-cuda:
     name: CUDA Compile Check (RDC) - ubuntu-24.04

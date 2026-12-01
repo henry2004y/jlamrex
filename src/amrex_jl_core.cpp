@@ -2044,7 +2044,12 @@ void init_with_options(bool use_parmparse,
         }
         int argc = 0;
         char** argv = nullptr;
-        amrex::Initialize(argc, argv, use_parmparse, MPI_COMM_WORLD, [=]() {
+#ifdef AMREX_USE_MPI
+        MPI_Comm init_comm = MPI_COMM_WORLD;
+#else
+        amrex::MPI_Comm init_comm = amrex::MPI_COMM_WORLD;
+#endif
+        amrex::Initialize(argc, argv, use_parmparse, init_comm, [=]() {
             amrex::system::signal_handling = false;
             amrex::system::handle_sigsegv = false;
             amrex::system::handle_sigterm = false;
