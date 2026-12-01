@@ -89,8 +89,8 @@ jobs:
           ' -- "${LIB_PATH}"
 
   build-cuda:
-    name: CUDA Compile Check (RDC) - ubuntu-latest
-    runs-on: ubuntu-latest
+    name: CUDA Compile Check (RDC) - ubuntu-24.04
+    runs-on: ubuntu-24.04
     env:
       CUDA_VER_PKG: 12-8
       CUDA_ROOT: /usr/local/cuda-12.8
@@ -118,6 +118,7 @@ jobs:
             "cuda-cudart-dev-${CUDA_VER_PKG}" \
             "cuda-cccl-${CUDA_VER_PKG}" \
             "libcurand-dev-${CUDA_VER_PKG}" \
+            "libcusparse-dev-${CUDA_VER_PKG}" \
             "cuda-driver-dev-${CUDA_VER_PKG}" \
             ninja-build
           echo "${CUDA_ROOT}/bin" >> "${GITHUB_PATH}"
