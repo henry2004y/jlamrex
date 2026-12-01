@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+    tags: '*'
+  pull_request:
+    branches:
+      - main
+
+env:
+  OMP_NUM_THREADS: 1
+  JULIA_NUM_THREADS: 2
+
+jobs:
+  build-and-test:
+    name: Julia ${{ matrix.julia }} - ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - macos-latest
+        julia:
+          - '1.11'
+          - '1'
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.julia }}
+
+      - uses: julia-actions/cache@v3
+
+      - name: Install AMReX_jll and CxxWrap
+        run: |
+          julia --project=ci_env -e 'using Pkg; Pkg.add(["AMReX_jll", "CxxWrap"])'
+
+      - name: Configure, build, and install libjlamrex
+        shell: bash
+        run: |
+          set -euo pipefail
+          AMREX_PREFIX=$(julia --project=ci_env -e 'using AMReX_jll; print(AMReX_jll.artifact_dir)')
+          JLCXX_PREFIX=$(julia --project=ci_env -e 'using CxxWrap; print(CxxWrap.prefix_path())')
+          JLL_EXTRA=$(julia --project=ci_env -e 'using AMReX_jll; print(join(unique(dirname.(AMReX_jll.LIBPATH_list)), ";"))')
+
+          CMAKE_EXTRA_ARGS=()
+          if [[ "${RUNNER_OS}" == "macOS" ]]; then
+            OMP_PREFIX=$(julia --project=ci_env -e 'using AMReX_jll; print(AMReX_jll.LLVMOpenMP_jll.artifact_dir)')
+            CMAKE_EXTRA_ARGS+=(
+              "-DOpenMP_CXX_FLAGS=-Xpreprocessor -fopenmp -I${OMP_PREFIX}/include"
+              "-DOpenMP_CXX_LIB_NAMES=omp"
+              "-DOpenMP_omp_LIBRARY=${OMP_PREFIX}/lib/libomp.dylib"
+            )
+          fi
+
+          cmake -S . -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$PWD/install" \
+            -DCMAKE_INSTALL_RPATH_USE_LINK_PATH=ON \
+            -DJLAMREX_USE_AMREX_CONFIG=OFF \
+            -DCMAKE_PREFIX_PATH="${AMREX_PREFIX};${JLCXX_PREFIX};${JLL_EXTRA}" \
+            "${CMAKE_EXTRA_ARGS[@]}"
+
+          cmake --build build --parallel
+          cmake --install build
+
+      - name: Run Julia smoke test
+        shell: bash
+        run: |
+          set -euo pipefail
+          LIB_PATH=$(find "$PWD/install" -maxdepth 3 -type f -name 'libjlamrex.*' | head -n 1)
+          echo "Testing installed library: ${LIB_PATH}"
+          test -n "${LIB_PATH}"
+          julia --project=ci_env test/smoke_test.jl "${LIB_PATH}"
