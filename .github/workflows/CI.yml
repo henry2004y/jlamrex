@@ -98,8 +98,36 @@ jobs:
         if: failure() && runner.os == 'macOS'
         shell: bash
         run: |
-          log show --last 2m --style compact --predicate 'eventMessage CONTAINS "julia" OR eventMessage CONTAINS "jlamrex" OR eventMessage CONTAINS "SIGKILL" OR eventMessage CONTAINS "Code Signature" OR eventMessage CONTAINS "AMFI"' 2>/dev/null | tail -n 60 || true
-          ls -lt ~/Library/Logs/DiagnosticReports/ /Library/Logs/DiagnosticReports/ 2>/dev/null | head -n 20 || true
+          sleep 4
+          LATEST=$(ls -t ~/Library/Logs/DiagnosticReports/julia*.ips /Library/Logs/DiagnosticReports/julia*.ips 2>/dev/null | head -n 1 || true)
+          if [[ -n "${LATEST}" ]]; then
+            echo "=== ${LATEST} ==="
+            python3 -c '
+          import sys, json
+          txt = open(sys.argv[1]).read()
+          _, body = txt.split("\n", 1)
+          d = json.loads(body)
+          print("exception:", d.get("exception"))
+          print("termination:", d.get("termination"))
+          ft = d.get("faultingThread", 0)
+          imgs = d.get("usedImages", [])
+          for i, f in enumerate(d.get("threads", [])[ft].get("frames", [])[:30]):
+              idx = f.get("imageIndex", -1)
+              img = imgs[idx].get("name", "?") if 0 <= idx < len(imgs) else "?"
+              sym = f.get("symbol", "?")
+              loc = f.get("symbolLocation", f.get("imageOffset", "?"))
+              print(f"  #{i}: {img} {sym} +{loc}")
+          ' "${LATEST}" || head -n 120 "${LATEST}"
+          else
+            echo "No julia*.ips found; reproducing under lldb..."
+            LIB_PATH=$(find "$PWD/install" -maxdepth 3 -type f -name 'libjlamrex.*' | head -n 1)
+            JLAMREX_VERBOSE=1 lldb --batch \
+              -o "run" \
+              -o "bt 30" \
+              -o "register read" \
+              -o "quit" \
+              -- "$(which julia)" --project=ci_env test/smoke_test.jl "${LIB_PATH}" || true
+          fi
 
   build-cuda:
     name: CUDA Compile Check (RDC) - ubuntu-24.04
