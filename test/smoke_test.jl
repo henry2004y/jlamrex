@@ -48,8 +48,17 @@ end
     JlAMReXSmoke.amrex_init(false)
     try
         @test JlAMReXSmoke.amrex_initialized()
-        @test JlAMReXSmoke.parallel_nprocs() >= 1
-        @test JlAMReXSmoke.parallel_myproc() == 0
+        nprocs = JlAMReXSmoke.parallel_nprocs()
+        myproc = JlAMReXSmoke.parallel_myproc()
+        @test nprocs >= 1
+        @test 0 <= myproc < nprocs
+        if haskey(ENV, "JLAMREX_EXPECT_NPROCS")
+            @test nprocs == parse(Int, ENV["JLAMREX_EXPECT_NPROCS"])
+        end
+
+        JlAMReXSmoke.parallel_barrier()
+        expected_sum = Int64(nprocs * (nprocs + 1) ÷ 2)
+        @test JlAMReXSmoke.parallel_reduce_sum_long(Int64(myproc + 1)) == expected_sum
 
         dom = JlAMReXSmoke.JlBox(0, 0, 0, 7, 7, 7)
         @test JlAMReXSmoke.num_pts(dom) == 512
@@ -66,6 +75,8 @@ end
         mf = JlAMReXSmoke.JlMultiFab(ba, dm, 1, 1)
         JlAMReXSmoke.set_val!(mf, 3.5)
         @test JlAMReXSmoke.norm0(mf, 0, 0) ≈ 3.5
+
+        JlAMReXSmoke.parallel_barrier()
     finally
         GC.gc()
         if JlAMReXSmoke.amrex_initialized()

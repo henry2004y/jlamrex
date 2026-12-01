@@ -15,7 +15,7 @@ env:
 
 jobs:
   build-and-test:
-    name: Julia ${{ matrix.julia }} - ${{ matrix.os }}
+    name: CPU+MPI+OpenMP - Julia ${{ matrix.julia }} - ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -68,11 +68,130 @@ jobs:
           cmake --build build --parallel
           cmake --install build
 
-      - name: Run Julia smoke test
+      - name: Run Julia smoke test (1-rank and 2-rank MPI)
         shell: bash
         run: |
           set -euo pipefail
           LIB_PATH=$(find "$PWD/install" -maxdepth 3 -type f -name 'libjlamrex.*' | head -n 1)
           echo "Testing installed library: ${LIB_PATH}"
           test -n "${LIB_PATH}"
+
           julia --project=ci_env test/smoke_test.jl "${LIB_PATH}"
+
+          julia --project=ci_env -e '
+            using AMReX_jll
+            jll_sym = Symbol(AMReX_jll.MPIPreferences.binary)
+            mpiexec = getfield(AMReX_jll, jll_sym).mpiexec()
+            ld_key = Sys.isapple() ? "DYLD_FALLBACK_LIBRARY_PATH" : "LD_LIBRARY_PATH"
+            env_prefix = haskey(ENV, ld_key) ? `env $(ld_key)=$(ENV[ld_key])` : `env -u $(ld_key)`
+            cmd = `$mpiexec -n 2 $env_prefix env JLAMREX_EXPECT_NPROCS=2 $(Base.julia_cmd()) --project=ci_env test/smoke_test.jl $(ARGS[1])`
+            run(cmd)
+          ' -- "${LIB_PATH}"
+
+  build-cuda:
+    name: CUDA Compile Check (RDC) - ubuntu-latest
+    runs-on: ubuntu-latest
+    env:
+      CUDA_VER_PKG: 12-8
+      CUDA_ROOT: /usr/local/cuda-12.8
+      AMREX_TAG: '26.07'
+      AMREX_CUDA_PREFIX: /tmp/amrex-cuda-26.07
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1'
+
+      - uses: julia-actions/cache@v3
+
+      - name: Install minimal CUDA Toolkit and Ninja
+        shell: bash
+        run: |
+          set -euo pipefail
+          wget -q https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64/cuda-keyring_1.1-1_all.deb
+          sudo dpkg -i cuda-keyring_1.1-1_all.deb
+          rm -f cuda-keyring_1.1-1_all.deb
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            "cuda-nvcc-${CUDA_VER_PKG}" \
+            "cuda-cudart-dev-${CUDA_VER_PKG}" \
+            "cuda-cccl-${CUDA_VER_PKG}" \
+            "libcurand-dev-${CUDA_VER_PKG}" \
+            "cuda-driver-dev-${CUDA_VER_PKG}" \
+            ninja-build
+          echo "${CUDA_ROOT}/bin" >> "${GITHUB_PATH}"
+          echo "CUDAToolkit_ROOT=${CUDA_ROOT}" >> "${GITHUB_ENV}"
+          "${CUDA_ROOT}/bin/nvcc" --version
+
+      - name: Cache CUDA AMReX install
+        id: cache-amrex-cuda
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.AMREX_CUDA_PREFIX }}
+          key: amrex-cuda-${{ env.AMREX_TAG }}-cuda${{ env.CUDA_VER_PKG }}-rdc-sm80-v1
+
+      - name: Build AMReX with CUDA + RDC (if not cached)
+        if: steps.cache-amrex-cuda.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch "${AMREX_TAG}" https://github.com/AMReX-Codes/amrex.git /tmp/amrex-src
+          cmake -S /tmp/amrex-src -B /tmp/amrex-build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="${AMREX_CUDA_PREFIX}" \
+            -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+            -DAMReX_SPACEDIM=3 \
+            -DAMReX_GPU_BACKEND=CUDA \
+            -DAMReX_GPU_RDC=ON \
+            -DAMReX_CUDA_ARCH=8.0 \
+            -DAMReX_MPI=OFF \
+            -DAMReX_OMP=OFF \
+            -DAMReX_FORTRAN=OFF \
+            -DAMReX_HDF5=OFF \
+            -DAMReX_PARTICLES=ON \
+            -DAMReX_LINEAR_SOLVERS=ON
+          cmake --build /tmp/amrex-build --parallel
+          cmake --install /tmp/amrex-build
+          rm -rf /tmp/amrex-src /tmp/amrex-build
+
+      - name: Install CxxWrap
+        run: |
+          julia --project=ci_env -e 'using Pkg; Pkg.add("CxxWrap")'
+
+      - name: Configure, build, and install CUDA libjlamrex
+        shell: bash
+        run: |
+          set -euo pipefail
+          JLCXX_PREFIX=$(julia --project=ci_env -e 'using CxxWrap; print(CxxWrap.prefix_path())')
+          cmake -S . -B build-cuda -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$PWD/install-cuda" \
+            -DCMAKE_INSTALL_RPATH_USE_LINK_PATH=ON \
+            -DJLAMREX_USE_AMREX_CONFIG=ON \
+            -DCMAKE_PREFIX_PATH="${AMREX_CUDA_PREFIX};${JLCXX_PREFIX}"
+          cmake --build build-cuda --parallel
+          cmake --install build-cuda
+
+      - name: Verify CUDA libjlamrex symbols and dlopen
+        shell: bash
+        run: |
+          set -euo pipefail
+          LIB_PATH=$(find "$PWD/install-cuda" -maxdepth 3 -type f -name 'libjlamrex.*' | head -n 1)
+          echo "Inspecting CUDA library: ${LIB_PATH}"
+          test -n "${LIB_PATH}"
+          ldd "${LIB_PATH}"
+          for sym in define_julia_module amrex_jl_is_gpu_build amrex_jl_is_device_accessible amrex_jl_is_host_accessible amrex_jl_gpu_stream_sync amrex_jl_fab_view; do
+            nm -D --defined-only "${LIB_PATH}" | grep -q " ${sym}\$" || { echo "Missing exported symbol: ${sym}"; exit 1; }
+          done
+          LD_LIBRARY_PATH="${CUDA_ROOT}/lib64:${LD_LIBRARY_PATH:-}" julia --project=ci_env -e '
+            using Test, Libdl, CxxWrap
+            push!(Libdl.DL_LOAD_PATH, joinpath(CxxWrap.prefix_path(), "lib"))
+            h = Libdl.dlopen(ARGS[1], Libdl.RTLD_LOCAL | Libdl.RTLD_NOW)
+            try
+                fn_gpu = Libdl.dlsym(h, :amrex_jl_is_gpu_build)
+                @test (@ccall $fn_gpu()::UInt8) == 1
+            finally
+                Libdl.dlclose(h)
+            end
+          ' -- "${LIB_PATH}"
