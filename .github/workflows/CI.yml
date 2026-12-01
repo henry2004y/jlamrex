@@ -68,6 +68,12 @@ jobs:
           cmake --build build --parallel
           cmake --install build
 
+          if [[ "${RUNNER_OS}" == "macOS" ]]; then
+            LIB_PATH=$(find "$PWD/install" -maxdepth 3 -type f -name 'libjlamrex.*' | head -n 1)
+            codesign --force --sign - "${LIB_PATH}"
+            otool -L "${LIB_PATH}"
+          fi
+
       - name: Run Julia smoke test (1-rank and 2-rank MPI)
         shell: bash
         run: |
@@ -76,7 +82,7 @@ jobs:
           echo "Testing installed library: ${LIB_PATH}"
           test -n "${LIB_PATH}"
 
-          julia --project=ci_env test/smoke_test.jl "${LIB_PATH}"
+          JLAMREX_VERBOSE=1 julia --project=ci_env test/smoke_test.jl "${LIB_PATH}"
 
           julia --project=ci_env -e '
             using AMReX_jll
@@ -87,6 +93,17 @@ jobs:
             cmd = `$mpiexec -n 2 $env_prefix env JLAMREX_EXPECT_NPROCS=2 $(Base.julia_cmd()) --project=ci_env test/smoke_test.jl $(ARGS[1])`
             run(cmd)
           ' -- "${LIB_PATH}"
+
+      - name: Inspect macOS crash report on failure
+        if: failure() && runner.os == 'macOS'
+        shell: bash
+        run: |
+          ls -lt ~/Library/Logs/DiagnosticReports/ /Library/Logs/DiagnosticReports/ 2>/dev/null | head -n 20 || true
+          LATEST=$(ls -t ~/Library/Logs/DiagnosticReports/*.ips /Library/Logs/DiagnosticReports/*.ips 2>/dev/null | head -n 1 || true)
+          if [[ -n "${LATEST}" ]]; then
+            echo "=== ${LATEST} ==="
+            head -n 120 "${LATEST}"
+          fi
 
   build-cuda:
     name: CUDA Compile Check (RDC) - ubuntu-24.04
@@ -117,6 +134,8 @@ jobs:
             "cuda-nvcc-${CUDA_VER_PKG}" \
             "cuda-cudart-dev-${CUDA_VER_PKG}" \
             "cuda-cccl-${CUDA_VER_PKG}" \
+            "cuda-profiler-api-${CUDA_VER_PKG}" \
+            "cuda-nvtx-${CUDA_VER_PKG}" \
             "libcurand-dev-${CUDA_VER_PKG}" \
             "libcusparse-dev-${CUDA_VER_PKG}" \
             "cuda-driver-dev-${CUDA_VER_PKG}" \

@@ -21,7 +21,11 @@ function __init__()
 end
 end
 
+const VERBOSE = get(ENV, "JLAMREX_VERBOSE", "0") == "1"
+_trace(msg) = VERBOSE && (println(stderr, "[smoke_test] ", msg); flush(stderr))
+
 @testset "jlamrex smoke test" begin
+    _trace("checking C-ABI symbols via dlopen")
     h = Libdl.dlopen(LIB_PATH, Libdl.RTLD_LOCAL | Libdl.RTLD_LAZY)
     try
         for sym in (
@@ -44,9 +48,11 @@ end
         Libdl.dlclose(h)
     end
 
+    _trace("calling amrex_init(false)")
     @test !JlAMReXSmoke.amrex_initialized()
     JlAMReXSmoke.amrex_init(false)
     try
+        _trace("checking parallel_nprocs/myproc/barrier/reduce")
         @test JlAMReXSmoke.amrex_initialized()
         nprocs = JlAMReXSmoke.parallel_nprocs()
         myproc = JlAMReXSmoke.parallel_myproc()
@@ -60,6 +66,7 @@ end
         expected_sum = Int64(nprocs * (nprocs + 1) ÷ 2)
         @test JlAMReXSmoke.parallel_reduce_sum_long(Int64(myproc + 1)) == expected_sum
 
+        _trace("creating JlBox/JlRealBox/JlGeometry")
         dom = JlAMReXSmoke.JlBox(0, 0, 0, 7, 7, 7)
         @test JlAMReXSmoke.num_pts(dom) == 512
 
@@ -67,21 +74,26 @@ end
         geom = JlAMReXSmoke.JlGeometry(dom, rbox, 0, true, true, true)
         @test JlAMReXSmoke.cell_size(geom, 0) ≈ 0.125
 
+        _trace("creating JlBoxArray/JlDistributionMapping/JlMultiFab")
         ba = JlAMReXSmoke.JlBoxArray(dom)
         JlAMReXSmoke.max_size!(ba, 4, 4, 4)
         @test JlAMReXSmoke.size(ba) == 8
 
         dm = JlAMReXSmoke.JlDistributionMapping(ba)
         mf = JlAMReXSmoke.JlMultiFab(ba, dm, 1, 1)
+        _trace("calling set_val! and norm0")
         JlAMReXSmoke.set_val!(mf, 3.5)
         @test JlAMReXSmoke.norm0(mf, 0, 0) ≈ 3.5
 
+        _trace("final barrier before finalize")
         JlAMReXSmoke.parallel_barrier()
     finally
+        _trace("GC.gc() and amrex_finalize()")
         GC.gc()
         if JlAMReXSmoke.amrex_initialized()
             JlAMReXSmoke.amrex_finalize()
         end
     end
     @test !JlAMReXSmoke.amrex_initialized()
+    _trace("done")
 end
