@@ -24,7 +24,7 @@ jobs:
           - ubuntu-latest
           - macos-latest
         julia:
-          - '1.11'
+          - '1.10'
           - '1'
     steps:
       - uses: actions/checkout@v7
