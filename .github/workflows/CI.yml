@@ -71,7 +71,6 @@ jobs:
           if [[ "${RUNNER_OS}" == "macOS" ]]; then
             LIB_PATH=$(find "$PWD/install" -maxdepth 3 -type f -name 'libjlamrex.*' | head -n 1)
             codesign --force --sign - "${LIB_PATH}"
-            otool -L "${LIB_PATH}"
           fi
 
       - name: Run Julia smoke test (1-rank and 2-rank MPI)
@@ -82,28 +81,25 @@ jobs:
           echo "Testing installed library: ${LIB_PATH}"
           test -n "${LIB_PATH}"
 
-          JLAMREX_VERBOSE=1 julia --project=ci_env test/smoke_test.jl "${LIB_PATH}"
+          # Upstream AMReX_jll 26.7.0 macOS OpenMP bug: amrex::OpenMP::Finalize() crashes
+          # due to libomp vs libgomp omp_lock_t size mismatch; remove once AMReX_jll fixes it.
+          SKIP_FIN=0
+          if [[ "${RUNNER_OS}" == "macOS" ]]; then
+            SKIP_FIN=1
+          fi
 
-          julia --project=ci_env -e '
+          JLAMREX_SKIP_FINALIZE="${SKIP_FIN}" julia --project=ci_env test/smoke_test.jl "${LIB_PATH}"
+
+          JLAMREX_SKIP_FINALIZE="${SKIP_FIN}" julia --project=ci_env -e '
             using AMReX_jll
             jll_sym = Symbol(AMReX_jll.MPIPreferences.binary)
             mpiexec = getfield(AMReX_jll, jll_sym).mpiexec()
             ld_key = Sys.isapple() ? "DYLD_FALLBACK_LIBRARY_PATH" : "LD_LIBRARY_PATH"
             env_prefix = haskey(ENV, ld_key) ? `env $(ld_key)=$(ENV[ld_key])` : `env -u $(ld_key)`
-            cmd = `$mpiexec -n 2 $env_prefix env JLAMREX_EXPECT_NPROCS=2 $(Base.julia_cmd()) --project=ci_env test/smoke_test.jl $(ARGS[1])`
+            skip_fin = get(ENV, "JLAMREX_SKIP_FINALIZE", "0")
+            cmd = `$mpiexec -n 2 $env_prefix env JLAMREX_EXPECT_NPROCS=2 JLAMREX_SKIP_FINALIZE=$(skip_fin) $(Base.julia_cmd()) --project=ci_env test/smoke_test.jl $(ARGS[1])`
             run(cmd)
           ' -- "${LIB_PATH}"
-
-      - name: Inspect macOS crash report on failure
-        if: failure() && runner.os == 'macOS'
-        shell: bash
-        run: |
-          LIB_PATH=$(find "$PWD/install" -maxdepth 3 -type f -name 'libjlamrex.*' | head -n 1)
-          JLAMREX_VERBOSE=1 lldb --batch \
-            -o "run" \
-            -k "bt 30" \
-            -k "quit" \
-            -- "$(which julia)" --project=ci_env test/smoke_test.jl "${LIB_PATH}" || true
 
   build-cuda:
     name: CUDA Compile Check (RDC) - ubuntu-24.04
