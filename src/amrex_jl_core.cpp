@@ -48,6 +48,7 @@
 #include <csignal>
 #include <cstring>
 #include <sstream>
+#include <stdexcept>
 #include <utility>
 
 #ifdef _OPENMP
@@ -1453,7 +1454,7 @@ void JlParticleContainer::write_plotfile_hdf5(const std::string& dir, const std:
     impl->pc->WritePlotFileHDF5(dir, name, compression);
 #else
     amrex::ignore_unused(dir, name, compression);
-    amrex::Abort("AMReX was not built with HDF5 support (AMREX_USE_HDF5)");
+    throw std::runtime_error("AMReX was not built with HDF5 support (AMREX_USE_HDF5)");
 #endif
 }
 void JlParticleContainer::checkpoint_hdf5(const std::string& dir, const std::string& name,
@@ -1467,7 +1468,7 @@ void JlParticleContainer::checkpoint_hdf5(const std::string& dir, const std::str
                              amrex::Vector<std::string>{}, compression);
 #else
     amrex::ignore_unused(dir, name, compression);
-    amrex::Abort("AMReX was not built with HDF5 support (AMREX_USE_HDF5)");
+    throw std::runtime_error("AMReX was not built with HDF5 support (AMREX_USE_HDF5)");
 #endif
 }
 void JlParticleContainer::restart_hdf5(const std::string& dir, const std::string& file) {
@@ -1485,7 +1486,7 @@ void JlParticleContainer::restart_hdf5(const std::string& dir, const std::string
     }
 #else
     amrex::ignore_unused(dir, file);
-    amrex::Abort("AMReX was not built with HDF5 support (AMREX_USE_HDF5)");
+    throw std::runtime_error("AMReX was not built with HDF5 support (AMREX_USE_HDF5)");
 #endif
 }
 
@@ -2037,11 +2038,13 @@ void init_with_options(bool use_parmparse,
                        int32_t use_gpu_aware_mpi,
                        bool managed_arena) {
     if (!amrex::Initialized()) {
+#ifndef _WIN32
         const int sigs[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT, SIGINT, SIGTERM};
         struct sigaction saved_sa[7];
         for (int i = 0; i < 7; ++i) {
             sigaction(sigs[i], nullptr, &saved_sa[i]);
         }
+#endif
         int argc = 0;
         char** argv = nullptr;
 #ifdef AMREX_USE_MPI
@@ -2076,9 +2079,11 @@ void init_with_options(bool use_parmparse,
             (void)managed_arena;
 #endif
         });
+#ifndef _WIN32
         for (int i = 0; i < 7; ++i) {
             sigaction(sigs[i], &saved_sa[i], nullptr);
         }
+#endif
     }
     amrex::MFIter::allowMultipleMFIters(true);
 }
@@ -2092,15 +2097,19 @@ bool initialized() { return amrex::Initialized(); }
 void finalize() {
     if (amrex::Initialized()) {
         g_nodal_scratch.reset();
+#ifndef _WIN32
         const int sigs[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT, SIGINT, SIGTERM};
         struct sigaction saved_sa[7];
         for (int i = 0; i < 7; ++i) {
             sigaction(sigs[i], nullptr, &saved_sa[i]);
         }
+#endif
         amrex::Finalize();
+#ifndef _WIN32
         for (int i = 0; i < 7; ++i) {
             sigaction(sigs[i], &saved_sa[i], nullptr);
         }
+#endif
     }
 }
 
@@ -2644,7 +2653,7 @@ void write_single_level_plotfile_hdf5(const std::string& plotfilename,
                                         level_step, compression);
 #else
     amrex::ignore_unused(plotfilename, mf, varnames_csv, geom, time, level_step, compression);
-    amrex::Abort("AMReX was not built with HDF5 support (AMREX_USE_HDF5)");
+    throw std::runtime_error("AMReX was not built with HDF5 support (AMREX_USE_HDF5)");
 #endif
 }
 
@@ -2672,7 +2681,7 @@ void write_staged_multilevel_plotfile_hdf5(const std::string& plotfilename,
 #else
     g_plotfile_stage.clear();
     amrex::ignore_unused(plotfilename, varnames_csv, time, compression);
-    amrex::Abort("AMReX was not built with HDF5 support (AMREX_USE_HDF5)");
+    throw std::runtime_error("AMReX was not built with HDF5 support (AMREX_USE_HDF5)");
 #endif
 }
 
@@ -2878,6 +2887,14 @@ extern "C" {
 
 AMREX_JL_EXPORT uint8_t amrex_jl_is_gpu_build() {
 #ifdef AMREX_USE_GPU
+    return 1;
+#else
+    return 0;
+#endif
+}
+
+AMREX_JL_EXPORT uint8_t amrex_jl_has_hdf5() {
+#ifdef AMREX_USE_HDF5
     return 1;
 #else
     return 0;

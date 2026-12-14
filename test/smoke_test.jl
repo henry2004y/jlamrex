@@ -21,9 +21,8 @@ function __init__()
 end
 end
 
-# Temporary workaround flag for upstream AMReX_jll 26.7.0 macOS OpenMP bug:
-# amrex::OpenMP::Finalize() crashes in pthread_mutex_destroy -> _os_unfair_lock_corruption_abort
-# due to libomp (8-byte omp_lock_t) vs libgomp (64-byte pthread_mutex_t) mismatch.
+# Optional env override for skipping finalize during debugging (macOS OpenMP finalize crash
+# was fixed upstream in AMReX_jll 26.12.1+1 via JuliaPackaging/Yggdrasil#16094).
 const SKIP_FINALIZE = get(ENV, "JLAMREX_SKIP_FINALIZE", "0") == "1"
 
 function _run_amrex_ops()
@@ -66,6 +65,7 @@ end
         for sym in (
             :define_julia_module,
             :amrex_jl_is_gpu_build,
+            :amrex_jl_has_hdf5,
             :amrex_jl_is_host_accessible,
             :amrex_jl_mpi_request_sizeof,
             :amrex_jl_fab_view,
@@ -76,6 +76,9 @@ end
 
         fn_gpu = Libdl.dlsym(h, :amrex_jl_is_gpu_build)
         @test (@ccall $fn_gpu()::UInt8) == 0
+
+        fn_hdf5 = Libdl.dlsym(h, :amrex_jl_has_hdf5)
+        @test (@ccall $fn_hdf5()::UInt8) == (Sys.iswindows() ? 0 : 1)
 
         fn_req = Libdl.dlsym(h, :amrex_jl_mpi_request_sizeof)
         @test Int(@ccall $fn_req()::Int32) > 0

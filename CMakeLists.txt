@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.21.7)
 
 project(jlamrex
-    VERSION 0.1.0
+    VERSION 0.1.1
     DESCRIPTION "C++20 libcxxwrap-julia wrapper library for AMReX.jl"
     LANGUAGES C CXX
 )
@@ -111,7 +111,7 @@ else()
         if(DEFINED JLAMREX_MPI_LIBRARIES AND NOT "${JLAMREX_MPI_LIBRARIES}" STREQUAL "")
             list(APPEND JLAMREX_CORE_LINK_LIBS ${JLAMREX_MPI_LIBRARIES})
         else()
-            find_library(JLAMREX_MPI_LIBRARY NAMES mpi mpich msmpi PATH_SUFFIXES lib lib64)
+            find_library(JLAMREX_MPI_LIBRARY NAMES mpi mpich msmpi64 msmpi PATH_SUFFIXES lib lib64)
             if(JLAMREX_MPI_LIBRARY)
                 list(APPEND JLAMREX_CORE_LINK_LIBS "${JLAMREX_MPI_LIBRARY}")
             endif()
